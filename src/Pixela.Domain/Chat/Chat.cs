@@ -45,12 +45,6 @@ public class Bot
     /// <summary>Nombre con el que este chatbot se presenta en las respuestas rápidas ({establecimiento}). Null = el nombre del cliente.</summary>
     public string? BusinessName { get; set; }
 
-    /// <summary>Respuestas rápidas de quien atiende (con {operador} y {establecimiento}). Null = el texto por defecto.</summary>
-    public string? QuickGreeting { get; set; }
-
-    public string? QuickFarewell { get; set; }
-    public string? QuickClosing { get; set; }
-
     /// <summary>Llamado a la acción (reservar, visitar, escribir…): el bot lo propone cuando es natural.</summary>
     public string? CallToAction { get; set; }
 
@@ -251,6 +245,50 @@ public class ChatMessage
     /// <summary>Id del mensaje en Meta, solo en los que escribió el negocio desde la app del teléfono (WhatsApp Business): evita guardarlos dos veces si Meta reintenta.</summary>
     public string? ExternalId { get; set; }
 
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>Botón de respuesta rápida de un chatbot: quien atiende lo toca y se envía el texto (con {operador} y {establecimiento}).</summary>
+public class QuickReply
+{
+    public Guid Id { get; set; }
+    public Guid ClientId { get; set; }
+    public Guid BotId { get; set; }
+
+    /// <summary>Lo que dice el botón.</summary>
+    public required string Label { get; set; }
+
+    public required string Text { get; set; }
+
+    /// <summary>Después de enviarlo, la conversación vuelve al chatbot (como el antiguo «Finalizar»).</summary>
+    public bool EndsConversation { get; set; }
+
+    /// <summary>Orden en que aparecen los botones.</summary>
+    public int Position { get; set; }
+}
+
+/// <summary>Etiqueta del catálogo de un cliente (p. ej. «VIP», «Pedido pendiente»). La crea su administrador; quien atiende la pone a los contactos.</summary>
+public class ContactTag
+{
+    public Guid Id { get; set; }
+    public Guid ClientId { get; set; }
+    public required string Name { get; set; }
+
+    /// <summary>Color de la etiqueta (#rrggbb).</summary>
+    public required string Color { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// Una etiqueta puesta a un contacto de un canal (su id en el canal: teléfono, PSID o IGSID). Es un dato del contacto: se borra con su historial.
+/// </summary>
+public class ContactTagLink
+{
+    public Guid ClientId { get; set; }
+    public Guid TagId { get; set; }
+    public Guid ChannelId { get; set; }
+    public required string ContactId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
 

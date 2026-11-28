@@ -142,6 +142,7 @@ public sealed partial class BotService(IAppDbContext db, ISecretProtector secret
         }
 
         db.Bots.Add(bot);
+        db.QuickReplies.AddRange(QuickReplyService.DefaultsFor(bot));
         db.BotSecrets.Add(new BotSecrets { BotId = bot.Id, ClientId = bot.ClientId, MetaVerifyTokenEncrypted = secrets.Protect(NewVerifyToken()), UpdatedAt = now });
         await db.SaveChangesAsync(ct);
         return ServiceResult<BotView>.Ok(ToView(bot));

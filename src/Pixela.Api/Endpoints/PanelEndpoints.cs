@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Pixela.Api.Auth;
 using Pixela.Application.Abstractions;
+using Pixela.Application.Chat;
 using Pixela.Application.Common;
 using Pixela.Application.Users;
 using Pixela.Domain.Users;
@@ -74,6 +75,20 @@ public static class PanelEndpoints
         // Equipo del cliente elegido (el propio para un administrador de cliente; para la agencia, el del selector).
         var team = panel.MapGroup("/users").RequireAuthorization(Policies.ClientAdmin);
         MapTeam(team, scope => scope.AllClients ? null : scope.ClientId, requireClient: true);
+
+        // Catálogo de etiquetas de contactos del cliente elegido (el propio para su administrador; para la agencia, el del selector).
+        var tags = panel.MapGroup("/tags").RequireAuthorization(Policies.ClientAdmin);
+        IResult? NoClient(IClientScope scope) => scope.AllClients
+            ? Results.Json(new { error = new ServiceError("client_required", "Elige un cliente para ver sus etiquetas.") }, statusCode: StatusCodes.Status400BadRequest)
+            : null;
+        tags.MapGet("/", async (IClientScope scope, ContactTagService s, CancellationToken ct) =>
+            NoClient(scope) ?? Results.Ok(new { tags = await s.ListAsync(scope.ClientId, ct) }));
+        tags.MapPost("/", async (ContactTagRequest r, IClientScope scope, ContactTagService s, CancellationToken ct) =>
+            NoClient(scope) ?? ToResult(await s.CreateAsync(scope.ClientId, r, ct), t => new { tag = t }, StatusCodes.Status201Created));
+        tags.MapPatch("/{id:guid}", async (Guid id, ContactTagRequest r, IClientScope scope, ContactTagService s, CancellationToken ct) =>
+            NoClient(scope) ?? ToResult(await s.UpdateAsync(scope.ClientId, id, r, ct), t => new { tag = t }));
+        tags.MapDelete("/{id:guid}", async (Guid id, IClientScope scope, ContactTagService s, CancellationToken ct) =>
+            NoClient(scope) ?? (await s.DeleteAsync(scope.ClientId, id, ct) ? Results.NoContent() : NotFound("Etiqueta no encontrada.")));
 
         // Equipo de la agencia: lo ve la agencia; solo su dueño lo cambia (lo decide el servicio).
         var agencyTeam = panel.MapGroup("/agency/users").RequireAuthorization(Policies.Agency);

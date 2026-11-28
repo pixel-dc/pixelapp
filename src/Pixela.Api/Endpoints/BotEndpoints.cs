@@ -141,8 +141,9 @@ public static class BotEndpoints
         admin.MapGet("/{id:guid}/usage", async (Guid id, BotUsageService s, CancellationToken ct) => PanelEndpoints.ToResult(await s.GetAsync(id, ct), u => new { usage = u }));
 
         // Bandeja única: conversaciones de todos los chatbots visibles en una sola lista.
-        attend.MapGet("/inbox", async (string? filter, ConversationService s, CancellationToken ct) =>
-            Results.Ok(new { conversations = await s.ListInboxAsync(string.Equals(filter, "attention", StringComparison.OrdinalIgnoreCase), ct) }));
+        attend.MapGet("/inbox", async (string? filter, Guid? tag, ConversationService s, CancellationToken ct) =>
+            Results.Ok(new { conversations = await s.ListInboxAsync(string.Equals(filter, "attention", StringComparison.OrdinalIgnoreCase), ct, tag) }));
+        attend.MapGet("/inbox/tags", async (ContactTagService s, CancellationToken ct) => Results.Ok(new { tags = await s.ListVisibleAsync(ct) }));
         attend.MapGet("/{id:guid}/conversations", async (Guid id, ConversationService s, CancellationToken ct) =>
             PanelEndpoints.ToResult(await s.ListConversationsAsync(id, ct), l => new { conversations = l }));
         attend.MapGet("/{id:guid}/conversations/{conversationId:guid}/attachments/{attachmentId:guid}", async (Guid id, Guid conversationId, Guid attachmentId, ConversationService s, HttpContext http, CancellationToken ct) =>
@@ -175,9 +176,15 @@ public static class BotEndpoints
         attend.MapGet("/{id:guid}/quick-replies", async (Guid id, QuickReplyService s, CancellationToken ct) =>
             PanelEndpoints.ToResult(await s.GetAsync(id, ct), v => new { quick_replies = v }));
         attend.MapPost("/{id:guid}/conversations/{conversationId:guid}/quick-reply", async (Guid id, Guid conversationId, QuickReplyRequest r, HttpContext http, QuickReplyService s, CancellationToken ct) =>
-            PanelEndpoints.ToResult(await s.SendAsync(PanelEndpoints.Principal(http).UserId, id, conversationId, r.Kind, ct), _ => new { sent = true }));
+            PanelEndpoints.ToResult(await s.SendAsync(PanelEndpoints.Principal(http).UserId, id, conversationId, r.Id, ct), _ => new { sent = true }));
         admin.MapPut("/{id:guid}/quick-replies", async (Guid id, SetQuickRepliesRequest r, QuickReplyService s, CancellationToken ct) =>
             PanelEndpoints.ToResult(await s.SetAsync(id, r, ct), v => new { quick_replies = v }));
+
+        // Etiquetas del contacto: quien atiende elige entre las del catálogo del cliente del chatbot.
+        attend.MapGet("/{id:guid}/tags", async (Guid id, ContactTagService s, CancellationToken ct) =>
+            PanelEndpoints.ToResult(await s.ListForBotAsync(id, ct), t => new { tags = t }));
+        attend.MapPut("/{id:guid}/conversations/{conversationId:guid}/tags", async (Guid id, Guid conversationId, SetContactTagsRequest r, ContactTagService s, CancellationToken ct) =>
+            PanelEndpoints.ToResult(await s.SetForConversationAsync(id, conversationId, r.TagIds, ct), t => new { tags = t }));
 
         admin.MapDelete("/{id:guid}/conversations/{conversationId:guid}", async (Guid id, Guid conversationId, ConversationService s, CancellationToken ct) =>
             await s.DeleteConversationAsync(id, conversationId, ct) ? Results.NoContent() : PanelEndpoints.NotFound("Conversación no encontrada."));

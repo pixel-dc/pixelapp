@@ -14,9 +14,10 @@ namespace Pixela.Application.Chat;
 /// En un canal, la bandeja muestra un solo hilo por contacto: aquí cuántas conversaciones de 24 horas lo forman. <c>Id</c> es la más reciente
 /// (a la que se responde); <c>Messages</c> y <c>StartedAt</c> abarcan todo el historial del contacto.
 /// </param>
+/// <param name="Tags">Etiquetas del contacto (solo en los canales; en el chat web, null).</param>
 public sealed record ConversationSummary(
     Guid Id, string? FirstMessage, int Messages, DateTimeOffset StartedAt, DateTimeOffset LastMessageAt, string? Channel = null, string? Contact = null, bool NeedsAttention = false,
-    bool HumanActive = false, bool CanReply = false, Guid? BotId = null, string? BotName = null, int Sessions = 1);
+    bool HumanActive = false, bool CanReply = false, Guid? BotId = null, string? BotName = null, int Sessions = 1, IReadOnlyList<ContactTagView>? Tags = null);
 
 public sealed record AgentReplyRequest(string? Text);
 
@@ -56,12 +57,18 @@ public sealed class ConversationService(IAppDbContext db, IMetaGraph graph, ISec
     /// Bandeja única: las conversaciones de todos los chatbots del negocio (web, WhatsApp, Messenger e Instagram) en una sola lista, con las que
     /// esperan a una persona primero. <paramref name="onlyAttention"/> deja solo las que esperan o ya atiende una persona.
     /// </summary>
-    public async Task<IReadOnlyList<ConversationSummary>> ListInboxAsync(bool onlyAttention, CancellationToken ct)
+    public async Task<IReadOnlyList<ConversationSummary>> ListInboxAsync(bool onlyAttention, CancellationToken ct, Guid? tagId = null)
     {
         var query = db.Conversations.AsNoTracking().AsQueryable();
         if (onlyAttention)
         {
             query = query.Where(c => c.NeedsAttention || c.HumanActive);
+        }
+
+        // Solo los contactos que llevan esa etiqueta (así se encuentran también los que ya no están entre los más recientes).
+        if (tagId is { } tag)
+        {
+            query = query.Where(c => db.ContactTagLinks.Any(l => l.TagId == tag && l.ChannelId == c.ChannelId && l.ContactId == c.ContactId));
         }
 
         var rows = await query.OrderByDescending(c => c.NeedsAttention).ThenByDescending(c => c.LastMessageAt).Take(InboxSize * 4).ToListAsync(ct);
@@ -118,6 +125,17 @@ public sealed class ConversationService(IAppDbContext db, IMetaGraph graph, ISec
             .GroupBy(m => m.ConversationId).Select(g => new { Id = g.Key, At = g.Max(m => m.CreatedAt) }).ToDictionaryAsync(x => x.Id, x => x.At, ct);
         var now = clock.GetUtcNow();
 
+        // Etiquetas de los contactos de la lista.
+        var contactIds = rows.Where(c => c.ChannelId != null && c.ContactId != null).Select(c => c.ContactId!).Distinct().ToList();
+        var links = contactIds.Count == 0
+            ? []
+            : await (from l in db.ContactTagLinks.AsNoTracking()
+                     join t in db.ContactTags.AsNoTracking() on l.TagId equals t.Id
+                     where channelIds.Contains(l.ChannelId) && contactIds.Contains(l.ContactId)
+                     select new { l.ChannelId, l.ContactId, t.Id, t.Name, t.Color }).ToListAsync(ct);
+        var tagsByContact = links.GroupBy(l => (l.ChannelId, l.ContactId))
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<ContactTagView>)g.OrderBy(t => t.Name).Select(t => new ContactTagView(t.Id, t.Name, t.Color)).ToList());
+
         return threads
             .Select(t =>
             {
@@ -129,7 +147,8 @@ public sealed class ConversationService(IAppDbContext db, IMetaGraph graph, ISec
                     c.Id, firstByConversation.GetValueOrDefault(c.Id) is { } f ? Snippet(f) : null, t.Messages, t.StartedAt, c.LastMessageAt,
                     channel?.Kind.ToString().ToLowerInvariant(),
                     c.ContactId is null ? null : (string.IsNullOrWhiteSpace(c.ContactName) ? c.ContactId : $"{c.ContactName} ({c.ContactId})"),
-                    t.NeedsAttention, c.HumanActive, canReply, botNames is null ? null : c.BotId, botNames?.GetValueOrDefault(c.BotId), t.Sessions);
+                    t.NeedsAttention, c.HumanActive, canReply, botNames is null ? null : c.BotId, botNames?.GetValueOrDefault(c.BotId), t.Sessions,
+                    c is { ChannelId: { } tagChannel, ContactId: { } tagContact } ? tagsByContact.GetValueOrDefault((tagChannel, tagContact)) ?? [] : null);
             })
             .ToList();
     }
@@ -374,6 +393,12 @@ public sealed class ConversationService(IAppDbContext db, IMetaGraph graph, ISec
         }
 
         db.Conversations.RemoveRange(await db.Conversations.Where(c => ids.Contains(c.Id)).ToListAsync(ct));
+        if (conversation is { ChannelId: { } channelId, ContactId: { } contactId })
+        {
+            // Sus etiquetas son datos del contacto: se van con su historial.
+            db.ContactTagLinks.RemoveRange(await db.ContactTagLinks.Where(l => l.ChannelId == channelId && l.ContactId == contactId).ToListAsync(ct));
+        }
+
         await db.SaveChangesAsync(ct);
         return true;
     }

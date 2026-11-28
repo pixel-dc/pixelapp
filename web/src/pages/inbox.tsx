@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BotIcon, InboxIcon, MessagesSquareIcon, UserIcon, UserRoundIcon } from 'lucide-react'
+import { BotIcon, InboxIcon, MessagesSquareIcon, TagIcon, UserIcon, UserRoundIcon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { useState } from 'react'
 import { ConfirmDialog, EmptyState, PageHeader, formatDate, notifyError } from '@/components/common'
+import { TagChip } from '@/components/contact-tags'
 import { CHANNEL, ConversationPane } from '@/components/conversation-pane'
 import { NotificationsBanner } from '@/components/notifications'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { del, get } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import type { ConversationSummary } from '@/lib/types'
+import type { ContactTag, ConversationSummary } from '@/lib/types'
 
 type Filter = 'attention' | 'all'
 type Kind = 'all' | 'human' | 'bot'
@@ -46,11 +47,14 @@ export default function InboxPage() {
   const { isOperator } = useAuth()
   const [removing, setRemoving] = useState<ConversationSummary | null>(null)
 
+  // Con una etiqueta elegida, el servidor trae los contactos que la llevan (también los que ya no están entre los más recientes).
+  const [tag, setTag] = useState<string | null>(null)
   const list = useQuery({
-    queryKey: ['inbox', 'all'],
-    queryFn: () => get<{ conversations: ConversationSummary[] }>('/panel/bots/inbox?filter=all'),
+    queryKey: ['inbox', 'all', tag],
+    queryFn: () => get<{ conversations: ConversationSummary[] }>(`/panel/bots/inbox?filter=all${tag ? `&tag=${tag}` : ''}`),
     refetchInterval: 15_000,
   })
+  const tags = useQuery({ queryKey: ['inbox', 'tags'], queryFn: () => get<{ tags: ContactTag[] }>('/panel/bots/inbox/tags'), staleTime: 60_000 })
   const all = list.data?.conversations ?? []
   const chOf = (c: ConversationSummary) => c.channel ?? 'web'
   const count = (fn: (c: ConversationSummary) => boolean) => all.filter(fn).length
@@ -97,7 +101,7 @@ export default function InboxPage() {
         <div className={`flex min-h-0 min-w-0 flex-col lg:flex-row ${open ? 'max-lg:hidden' : ''}`}>
         <nav aria-label="Filtros de la bandeja" className="flex shrink-0 flex-col gap-2 border-b p-2 lg:w-52 lg:gap-1 lg:border-b-0 lg:border-r lg:px-2 lg:py-3">
           <div className="flex gap-1.5 lg:flex-col lg:gap-1">
-            <RailItem icon={InboxIcon} label="Todas" n={all.length} active={filter === 'all' && !channel} onClick={() => { setFilter('all'); setChannel(null) }} />
+            <RailItem icon={InboxIcon} label="Todas" n={all.length} active={filter === 'all' && !channel && !tag} onClick={() => { setFilter('all'); setChannel(null); setTag(null) }} />
             <RailItem icon={UserRoundIcon} label="Necesitan atención" n={count((c) => c.needs_attention)} active={filter === 'attention' && !channel} onClick={() => { setFilter('attention'); setChannel(null) }} />
           </div>
           <p className="hidden px-2 pt-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground lg:block">Canales</p>
@@ -115,6 +119,16 @@ export default function InboxPage() {
               />
             ))}
           </div>
+          {!!tags.data?.tags.length && (
+            <>
+              <p className="hidden px-2 pt-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground lg:block">Etiquetas</p>
+              <div className="flex gap-1.5 overflow-x-auto lg:flex-col lg:gap-1 lg:overflow-visible" role="group" aria-label="Etiquetas">
+                {tags.data.tags.map((t) => (
+                  <RailItem key={t.id} icon={TagIcon} dot={t.color} label={t.name} active={tag === t.id} onClick={() => setTag(tag === t.id ? null : t.id)} />
+                ))}
+              </div>
+            </>
+          )}
         </nav>
 
         <aside className="flex min-h-0 min-w-0 flex-1 flex-col lg:w-80 lg:flex-none lg:border-r" aria-label="Lista de conversaciones">
@@ -148,7 +162,7 @@ export default function InboxPage() {
               </div>
             ) : !rows.length ? (
               <div className="p-3">
-                <EmptyState>{filter === 'attention' && !channel && kind === 'all' ? 'Nada espera a una persona ahora mismo. 🎉' : all.length ? 'Ninguna conversación coincide con este filtro.' : 'Todavía no hay conversaciones.'}</EmptyState>
+                <EmptyState>{tag && !all.length ? 'Ningún contacto tiene esta etiqueta.' : filter === 'attention' && !channel && kind === 'all' ? 'Nada espera a una persona ahora mismo. 🎉' : all.length ? 'Ninguna conversación coincide con este filtro.' : 'Todavía no hay conversaciones.'}</EmptyState>
               </div>
             ) : (
               <ul className="divide-y" aria-label="Conversaciones">
@@ -183,6 +197,13 @@ export default function InboxPage() {
                             {c.needs_attention && <Badge variant="destructive">{c.human_active ? 'Esperando tu respuesta' : 'Necesita atención'}</Badge>}
                             {c.human_active && !c.needs_attention && <Badge variant="secondary">Atiende una persona</Badge>}
                           </span>
+                          {!!c.tags?.length && (
+                            <span className="mt-1 flex flex-wrap gap-1">
+                              {c.tags.map((t) => (
+                                <TagChip key={t.id} tag={t} />
+                              ))}
+                            </span>
+                          )}
                         </span>
                       </button>
                     </li>
@@ -236,7 +257,7 @@ export default function InboxPage() {
   )
 }
 
-function RailItem({ icon: Icon, label, n, active, badge, onClick }: { icon: typeof InboxIcon; label: string; n: number; active: boolean; badge?: string; onClick: () => void }) {
+function RailItem({ icon: Icon, label, n, active, badge, dot, onClick }: { icon: typeof InboxIcon; label: string; n?: number; active: boolean; badge?: string; dot?: string; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -254,11 +275,13 @@ function RailItem({ icon: Icon, label, n, active, badge, onClick }: { icon: type
           </span>
           <Icon className="size-4 shrink-0 max-lg:hidden" aria-hidden />
         </>
+      ) : dot ? (
+        <span className="size-3 shrink-0 rounded-full" style={{ background: dot }} aria-hidden />
       ) : (
         <Icon className="size-4 shrink-0" aria-hidden />
       )}
       <span className={`truncate ${badge ? 'max-lg:sr-only' : ''}`}>{label}</span>
-      <span className="ml-auto text-xs tabular-nums">{n}</span>
+      {n !== undefined && <span className="ml-auto text-xs tabular-nums">{n}</span>}
     </button>
   )
 }

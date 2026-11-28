@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { BotIcon, BriefcaseIcon, ChevronsUpDownIcon, LayoutDashboardIcon, LogOutIcon, MessagesSquareIcon, MoonIcon, PaletteIcon, SettingsIcon, ShieldCheckIcon, SunIcon, UsersIcon, UserCogIcon } from 'lucide-react'
+import { BotIcon, BriefcaseIcon, ChevronsUpDownIcon, LayoutDashboardIcon, LogOutIcon, MessagesSquareIcon, MoonIcon, PaletteIcon, SettingsIcon, ShieldCheckIcon, SunIcon, TagIcon, UserCogIcon, UsersIcon } from 'lucide-react'
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import { notifyError } from '@/components/common'
 import { ClientScopeBanner, ClientScopeSelector } from '@/components/client-scope-selector'
@@ -47,6 +47,7 @@ const NAV: NavItem[] = [
   { to: '/clientes', label: 'Clientes', icon: BriefcaseIcon, audience: 'agency' },
   { to: '/chatbots', label: 'Chatbots', icon: BotIcon, audience: 'manage' },
   { to: '/bandeja', label: 'Bandeja', icon: MessagesSquareIcon, audience: 'all', operator: true },
+  { to: '/etiquetas', label: 'Etiquetas', icon: TagIcon, audience: 'manage' },
   { to: '/equipo', label: 'Equipo del cliente', icon: UsersIcon, audience: 'manage' },
   { to: '/agencia/equipo', label: 'Equipo de la agencia', icon: UserCogIcon, audience: 'agency' },
   { to: '/agencia/configuracion', label: 'Configuración', icon: SettingsIcon, audience: 'agency' },

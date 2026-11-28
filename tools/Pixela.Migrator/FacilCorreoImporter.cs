@@ -154,9 +154,6 @@ public sealed class FacilCorreoImporter(AppDbContext db, ISecretProtector target
                 HandoffReturnHours = b.Int("HandoffReturnHours"),
                 IconUpdatedAt = b.Time("IconUpdatedAt"),
                 BusinessName = b.Str("BusinessName"),
-                QuickGreeting = b.Str("QuickGreeting"),
-                QuickFarewell = b.Str("QuickFarewell"),
-                QuickClosing = b.Str("QuickClosing"),
                 CallToAction = b.Str("CallToAction"),
                 Address = b.Str("Address"),
                 Latitude = b.Dbl("Latitude"),
@@ -169,6 +166,14 @@ public sealed class FacilCorreoImporter(AppDbContext db, ISecretProtector target
                 IsActive = b.Bool("IsActive"),
                 CreatedAt = b.Time("CreatedAt")!.Value,
             });
+
+            // Sus tres respuestas rápidas pasan a ser sus primeros botones (con el texto por defecto donde no tenía uno propio).
+            string?[] quick = [b.Str("QuickGreeting"), b.Str("QuickFarewell"), b.Str("QuickClosing")];
+            db.QuickReplies.AddRange(Pixela.Application.Chat.QuickReplyService.Defaults.Select((d, i) => new QuickReply
+            {
+                Id = Guid.CreateVersion7(), ClientId = clientId, BotId = botId, Label = d.Label!, Text = string.IsNullOrWhiteSpace(quick[i]) ? d.Text! : quick[i]!.Trim(),
+                EndsConversation = d.EndsConversation, Position = i,
+            }));
 
             // App de Meta: la clave propia de sus canales (si todos usan la misma) o la global de FacilCorreo.
             var secrets = channelSecrets.Where(c => c.Bot == botId).Select(c => Decrypt(source, c.Secret, "clave de la app de Meta de un canal", report)).ToList();

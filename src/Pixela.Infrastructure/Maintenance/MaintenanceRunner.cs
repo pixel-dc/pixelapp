@@ -60,6 +60,12 @@ public sealed class MaintenanceRunner(
             },
             ct);
 
+        // Etiquetas de contactos que ya no tienen ninguna conversación: el contacto dejó de existir para el negocio y su id es un dato personal.
+        if (conversations > 0)
+        {
+            await db.ContactTagLinks.Where(l => !db.Conversations.Any(c => c.ChannelId == l.ChannelId && c.ContactId == l.ContactId)).ExecuteDeleteAsync(ct);
+        }
+
         // Archivos que enviaron los contactos: pasado el plazo se borra el contenido del disco y la fila queda como «vencido».
         var expired = await db.ChatAttachments.Where(a => a.Stored && a.ExpiresAt < now).Select(a => new { a.Id, a.ClientId }).Take(o.BatchSize).ToListAsync(ct);
         foreach (var f in expired)

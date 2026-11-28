@@ -26,6 +26,9 @@ public interface IAppDbContext
     DbSet<ChatMessage> ChatMessages { get; }
     DbSet<ChatAttachment> ChatAttachments { get; }
     DbSet<Lead> Leads { get; }
+    DbSet<QuickReply> QuickReplies { get; }
+    DbSet<ContactTag> ContactTags { get; }
+    DbSet<ContactTagLink> ContactTagLinks { get; }
     DbSet<ChatUsage> ChatUsages { get; }
     DbSet<User> Users { get; }
     DbSet<UserAvatar> UserAvatars { get; }

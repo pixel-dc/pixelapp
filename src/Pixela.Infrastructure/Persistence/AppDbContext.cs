@@ -26,6 +26,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, IClient
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<ChatAttachment> ChatAttachments => Set<ChatAttachment>();
     public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<QuickReply> QuickReplies => Set<QuickReply>();
+    public DbSet<ContactTag> ContactTags => Set<ContactTag>();
+    public DbSet<ContactTagLink> ContactTagLinks => Set<ContactTagLink>();
     public DbSet<ChatUsage> ChatUsages => Set<ChatUsage>();
     public DbSet<User> Users => Set<User>();
     public DbSet<UserAvatar> UserAvatars => Set<UserAvatar>();
@@ -80,6 +83,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, IClient
         await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM conversations WHERE \"BotId\" = {botId}", ct);
         await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM leads WHERE \"BotId\" = {botId}", ct);
         await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM channel_inbound WHERE \"ChannelId\" IN (SELECT \"Id\" FROM channels WHERE \"BotId\" = {botId})", ct);
+        await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM contact_tag_links WHERE \"ChannelId\" IN (SELECT \"Id\" FROM channels WHERE \"BotId\" = {botId})", ct);
+        await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM quick_replies WHERE \"BotId\" = {botId}", ct);
         await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM channels WHERE \"BotId\" = {botId}", ct);
         await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM data_connections WHERE \"BotId\" = {botId}", ct);
         await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM knowledge_chunks WHERE \"BotId\" = {botId}", ct);
@@ -94,6 +99,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, IClient
     {
         await using var transaction = await Database.BeginTransactionAsync(ct);
         await Database.ExecuteSqlInterpolatedAsync($"UPDATE bots SET \"ClientId\" = {clientId} WHERE \"Id\" = {botId}", ct);
+        await Database.ExecuteSqlInterpolatedAsync($"UPDATE quick_replies SET \"ClientId\" = {clientId} WHERE \"BotId\" = {botId}", ct);
+        // Las etiquetas son del catálogo del cliente anterior: no viajan con el chatbot.
+        await Database.ExecuteSqlInterpolatedAsync($"DELETE FROM contact_tag_links WHERE \"ChannelId\" IN (SELECT \"Id\" FROM channels WHERE \"BotId\" = {botId})", ct);
         await Database.ExecuteSqlInterpolatedAsync($"UPDATE bot_secrets SET \"ClientId\" = {clientId} WHERE \"BotId\" = {botId}", ct);
         await Database.ExecuteSqlInterpolatedAsync($"UPDATE bot_icons SET \"ClientId\" = {clientId} WHERE \"BotId\" = {botId}", ct);
         await Database.ExecuteSqlInterpolatedAsync($"UPDATE knowledge_sources SET \"ClientId\" = {clientId} WHERE \"BotId\" = {botId}", ct);
@@ -195,9 +203,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, IClient
             e.Property(x => x.HandoffMessage).HasMaxLength(1000);
             e.Property(x => x.CallToAction).HasMaxLength(1000);
             e.Property(x => x.BusinessName).HasMaxLength(100);
-            e.Property(x => x.QuickGreeting).HasMaxLength(600);
-            e.Property(x => x.QuickFarewell).HasMaxLength(600);
-            e.Property(x => x.QuickClosing).HasMaxLength(600);
             e.Property(x => x.Address).HasMaxLength(500);
             e.Property(x => x.WhatsAppNumber).HasMaxLength(20);
             e.Property(x => x.Color).HasMaxLength(7);
@@ -349,6 +354,39 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, IClient
             e.Property(x => x.FileName).HasMaxLength(200);
             e.HasIndex(x => x.ConversationId);
             e.HasIndex(x => x.ExpiresAt);
+            e.HasQueryFilter(x => AllClients || x.ClientId == CurrentClientId);
+        });
+
+        modelBuilder.Entity<QuickReply>(e =>
+        {
+            e.ToTable("quick_replies");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Label).HasMaxLength(40);
+            e.Property(x => x.Text).HasMaxLength(600);
+            e.HasIndex(x => new { x.BotId, x.Position });
+            e.HasOne<Bot>().WithMany().HasForeignKey(x => x.BotId).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => AllClients || x.ClientId == CurrentClientId);
+        });
+
+        modelBuilder.Entity<ContactTag>(e =>
+        {
+            e.ToTable("contact_tags");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(40);
+            e.Property(x => x.Color).HasMaxLength(7);
+            e.HasIndex(x => new { x.ClientId, x.Name }).IsUnique();
+            e.HasOne<Client>().WithMany().HasForeignKey(x => x.ClientId).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => AllClients || x.ClientId == CurrentClientId);
+        });
+
+        modelBuilder.Entity<ContactTagLink>(e =>
+        {
+            e.ToTable("contact_tag_links");
+            e.HasKey(x => new { x.TagId, x.ChannelId, x.ContactId });
+            e.Property(x => x.ContactId).HasMaxLength(160);
+            e.HasIndex(x => new { x.ChannelId, x.ContactId });
+            e.HasOne<ContactTag>().WithMany().HasForeignKey(x => x.TagId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Channel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Cascade);
             e.HasQueryFilter(x => AllClients || x.ClientId == CurrentClientId);
         });
 

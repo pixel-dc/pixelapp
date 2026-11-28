@@ -1,44 +1,62 @@
 using System.Text.RegularExpressions;
 using Pixela.Application.Abstractions;
 using Pixela.Application.Common;
+using Pixela.Domain.Chat;
 using Microsoft.EntityFrameworkCore;
 
 namespace Pixela.Application.Chat;
 
-public sealed record QuickRepliesView(string? BusinessName, string Greeting, string Farewell, string Closing, QuickRepliesDefaults Defaults);
+public sealed record QuickReplyItem(Guid Id, string Label, string Text, bool EndsConversation);
 
-public sealed record QuickRepliesDefaults(string Greeting, string Farewell, string Closing);
+public sealed record QuickRepliesView(string? BusinessName, IReadOnlyList<QuickReplyItem> Items);
 
-/// <summary>Los tres textos se guardan tal cual; vacío = volver al texto por defecto.</summary>
-public sealed record SetQuickRepliesRequest(string? BusinessName, string? Greeting, string? Farewell, string? Closing);
+public sealed record QuickReplyInput(string? Label, string? Text, bool EndsConversation);
 
-public sealed record QuickReplyRequest(string? Kind);
+/// <summary>La lista completa de botones, en el orden en que se muestran: reemplaza la anterior.</summary>
+public sealed record SetQuickRepliesRequest(string? BusinessName, IReadOnlyList<QuickReplyInput>? Items);
+
+public sealed record QuickReplyRequest(Guid? Id);
 
 /// <summary>
-/// Respuestas rápidas de quien atiende una conversación (saludo, despedida y cierre). Son de cada chatbot: un grupo con restaurantes y supermercados
-/// tiene un guion distinto en cada uno. Llevan {operador} (quien atiende) y {establecimiento} (el nombre del negocio de ese chatbot).
+/// Botones de respuesta rápida de quien atiende una conversación. Cada chatbot tiene los suyos (un grupo con restaurantes y supermercados tiene un
+/// guion distinto en cada uno) y los define su administrador: nombre del botón, texto y si al enviarlo la conversación vuelve al chatbot. El texto
+/// lleva {operador} (quien atiende) y {establecimiento} (el nombre del negocio de ese chatbot).
 /// </summary>
 public sealed partial class QuickReplyService(IAppDbContext db, ConversationService conversations)
 {
     public const int MaxTextLength = 600;
+    public const int MaxLabelLength = 40;
     public const int MaxNameLength = 100;
+    public const int MaxItems = 20;
 
-    public static readonly QuickRepliesDefaults Defaults = new(
-        "Hola, soy {operador} de {establecimiento}. ¿En qué te puedo ayudar?",
-        "Gracias por escribirnos a {establecimiento}. Que tengas un excelente día. — {operador}",
-        "Damos por finalizada esta conversación. Si necesitas algo más, escríbenos de nuevo. — {establecimiento}");
+    /// <summary>Con lo que arranca un chatbot nuevo; el administrador los cambia, quita o agrega.</summary>
+    public static readonly IReadOnlyList<QuickReplyInput> Defaults =
+    [
+        new("Saludo", "Hola, soy {operador} de {establecimiento}. ¿En qué te puedo ayudar?", false),
+        new("Despedida", "Gracias por escribirnos a {establecimiento}. Que tengas un excelente día. — {operador}", false),
+        new("Finalizar", "Damos por finalizada esta conversación. Si necesitas algo más, escríbenos de nuevo. — {establecimiento}", true),
+    ];
 
     private static readonly string[] Placeholders = ["operador", "establecimiento"];
 
     [GeneratedRegex(@"\{([^{}]*)\}")]
     private static partial Regex Token();
 
+    /// <summary>Los botones por defecto de un chatbot recién creado.</summary>
+    public static IEnumerable<QuickReply> DefaultsFor(Bot bot) =>
+        Defaults.Select((d, i) => new QuickReply { Id = Guid.CreateVersion7(), ClientId = bot.ClientId, BotId = bot.Id, Label = d.Label!, Text = d.Text!, EndsConversation = d.EndsConversation, Position = i });
+
     public async Task<ServiceResult<QuickRepliesView>> GetAsync(Guid botId, CancellationToken ct)
     {
         var bot = await db.Bots.AsNoTracking().FirstOrDefaultAsync(b => b.Id == botId, ct);
-        return bot is null
-            ? ServiceResult<QuickRepliesView>.Fail("not_found", "Chatbot no encontrado.")
-            : ServiceResult<QuickRepliesView>.Ok(new QuickRepliesView(bot.BusinessName, bot.QuickGreeting ?? Defaults.Greeting, bot.QuickFarewell ?? Defaults.Farewell, bot.QuickClosing ?? Defaults.Closing, Defaults));
+        if (bot is null)
+        {
+            return ServiceResult<QuickRepliesView>.Fail("not_found", "Chatbot no encontrado.");
+        }
+
+        var items = await db.QuickReplies.AsNoTracking().Where(q => q.BotId == botId).OrderBy(q => q.Position)
+            .Select(q => new QuickReplyItem(q.Id, q.Label, q.Text, q.EndsConversation)).ToListAsync(ct);
+        return ServiceResult<QuickRepliesView>.Ok(new QuickRepliesView(bot.BusinessName, items));
     }
 
     public async Task<ServiceResult<QuickRepliesView>> SetAsync(Guid botId, SetQuickRepliesRequest request, CancellationToken ct)
@@ -56,26 +74,50 @@ public sealed partial class QuickReplyService(IAppDbContext db, ConversationServ
             errors["business_name"] = $"Máximo {MaxNameLength} caracteres.";
         }
 
-        var greeting = Check("greeting", request.Greeting, errors);
-        var farewell = Check("farewell", request.Farewell, errors);
-        var closing = Check("closing", request.Closing, errors);
+        var inputs = request.Items ?? [];
+        if (inputs.Count > MaxItems)
+        {
+            errors["items"] = $"Máximo {MaxItems} botones.";
+        }
+
+        var items = new List<QuickReply>();
+        for (var i = 0; i < inputs.Count && i < MaxItems; i++)
+        {
+            var label = Clean(inputs[i].Label);
+            var text = Clean(inputs[i].Text);
+            if (label is null)
+            {
+                errors[$"items.{i}.label"] = "Escribe el nombre del botón.";
+            }
+            else if (label.Length > MaxLabelLength)
+            {
+                errors[$"items.{i}.label"] = $"Máximo {MaxLabelLength} caracteres.";
+            }
+
+            if (CheckText(text) is { } problem)
+            {
+                errors[$"items.{i}.text"] = problem;
+            }
+
+            items.Add(new QuickReply { Id = Guid.CreateVersion7(), ClientId = bot.ClientId, BotId = bot.Id, Label = label ?? "", Text = text ?? "", EndsConversation = inputs[i].EndsConversation, Position = i });
+        }
+
         if (errors.Count > 0)
         {
-            return ServiceResult<QuickRepliesView>.Fail("validation_error", "Revisa los textos.", errors);
+            return ServiceResult<QuickRepliesView>.Fail("validation_error", "Revisa los botones.", errors);
         }
 
         bot.BusinessName = name;
-        bot.QuickGreeting = greeting;
-        bot.QuickFarewell = farewell;
-        bot.QuickClosing = closing;
+        db.QuickReplies.RemoveRange(await db.QuickReplies.Where(q => q.BotId == botId).ToListAsync(ct));
+        db.QuickReplies.AddRange(items);
         await db.SaveChangesAsync(ct);
         return await GetAsync(botId, ct);
     }
 
     /// <summary>
-    /// Envía una respuesta rápida: arma el texto con el nombre de quien atiende y del establecimiento. «closing» además devuelve la conversación al chatbot.
+    /// Envía un botón: arma el texto con el nombre de quien atiende y del establecimiento. Si el botón finaliza, además devuelve la conversación al chatbot.
     /// </summary>
-    public async Task<ServiceResult<bool>> SendAsync(Guid actorUserId, Guid botId, Guid conversationId, string? kind, CancellationToken ct)
+    public async Task<ServiceResult<bool>> SendAsync(Guid actorUserId, Guid botId, Guid conversationId, Guid? quickReplyId, CancellationToken ct)
     {
         var bot = await db.Bots.AsNoTracking().FirstOrDefaultAsync(b => b.Id == botId, ct);
         if (bot is null)
@@ -83,16 +125,10 @@ public sealed partial class QuickReplyService(IAppDbContext db, ConversationServ
             return ServiceResult<bool>.Fail("not_found", "Chatbot no encontrado.");
         }
 
-        var template = kind?.ToLowerInvariant() switch
+        var item = quickReplyId is { } id ? await db.QuickReplies.AsNoTracking().FirstOrDefaultAsync(q => q.Id == id && q.BotId == botId, ct) : null;
+        if (item is null)
         {
-            "greeting" => bot.QuickGreeting ?? Defaults.Greeting,
-            "farewell" => bot.QuickFarewell ?? Defaults.Farewell,
-            "closing" => bot.QuickClosing ?? Defaults.Closing,
-            _ => null,
-        };
-        if (template is null)
-        {
-            return ServiceResult<bool>.Fail("validation_error", "Respuesta rápida desconocida.");
+            return ServiceResult<bool>.Fail("validation_error", "Ese botón ya no existe. Recarga la página.");
         }
 
         var user = await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == actorUserId).Select(u => new { u.DisplayName, u.Email }).FirstOrDefaultAsync(ct);
@@ -100,14 +136,8 @@ public sealed partial class QuickReplyService(IAppDbContext db, ConversationServ
         var clientName = await db.Clients.IgnoreQueryFilters().AsNoTracking().Where(c => c.Id == bot.ClientId).Select(c => c.Name).FirstOrDefaultAsync(ct);
         var establishment = !string.IsNullOrWhiteSpace(bot.BusinessName) ? bot.BusinessName.Trim() : clientName ?? bot.Name;
 
-        var text = Render(template, operatorName, establishment);
-        var sent = await conversations.ReplyAsync(botId, conversationId, new AgentReplyRequest(text), ct);
-        if (!sent.IsSuccess || !string.Equals(kind, "closing", StringComparison.OrdinalIgnoreCase))
-        {
-            return sent;
-        }
-
-        return await conversations.ReleaseAsync(botId, conversationId, ct);
+        var sent = await conversations.ReplyAsync(botId, conversationId, new AgentReplyRequest(Render(item.Text, operatorName, establishment)), ct);
+        return !sent.IsSuccess || !item.EndsConversation ? sent : await conversations.ReleaseAsync(botId, conversationId, ct);
     }
 
     public static string Render(string template, string operatorName, string establishment) =>
@@ -115,23 +145,20 @@ public sealed partial class QuickReplyService(IAppDbContext db, ConversationServ
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static string? Check(string field, string? value, Dictionary<string, string> errors)
+    private static string? CheckText(string? text)
     {
-        var text = Clean(value);
         if (text is null)
         {
-            return null;
+            return "Escribe el texto que se envía.";
         }
 
         if (text.Length > MaxTextLength)
         {
-            errors[field] = $"Máximo {MaxTextLength} caracteres.";
-        }
-        else if (Token().Matches(text).Select(m => m.Groups[1].Value).FirstOrDefault(t => !Placeholders.Contains(t)) is { } unknown)
-        {
-            errors[field] = $"«{{{unknown}}}» no existe. Usa {{operador}} y {{establecimiento}}.";
+            return $"Máximo {MaxTextLength} caracteres.";
         }
 
-        return text;
+        return Token().Matches(text).Select(m => m.Groups[1].Value).FirstOrDefault(t => !Placeholders.Contains(t)) is { } unknown
+            ? $"«{{{unknown}}}» no existe. Usa {{operador}} y {{establecimiento}}."
+            : null;
     }
 }

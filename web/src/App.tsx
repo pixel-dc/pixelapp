@@ -22,6 +22,7 @@ const BotsPage = lazy(() => import('@/pages/bots'))
 const BotDetailPage = lazy(() => import('@/pages/bot-detail'))
 const InboxPage = lazy(() => import('@/pages/inbox'))
 const TeamPage = lazy(() => import('@/pages/team'))
+const TagsPage = lazy(() => import('@/pages/tags'))
 const AgencyTeamPage = lazy(() => import('@/pages/team').then((m) => ({ default: m.AgencyTeamPage })))
 const AgencySettingsPage = lazy(() => import('@/pages/agency-settings'))
 const AccountPage = lazy(() => import('@/pages/account'))
@@ -59,6 +60,7 @@ export function AppRoutes() {
               <Route path="chatbots" element={<BotsPage />} />
               <Route path="chatbots/:id" element={<BotDetailPage />} />
               <Route path="equipo" element={<TeamPage />} />
+              <Route path="etiquetas" element={<TagsPage />} />
             </Route>
             <Route element={<RequireAgency />}>
               <Route path="clientes" element={<ClientsPage />} />

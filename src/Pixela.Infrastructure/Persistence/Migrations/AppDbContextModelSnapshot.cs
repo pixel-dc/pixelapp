@@ -161,18 +161,6 @@ namespace Pixela.Infrastructure.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
 
-                    b.Property<string>("QuickClosing")
-                        .HasMaxLength(600)
-                        .HasColumnType("character varying(600)");
-
-                    b.Property<string>("QuickFarewell")
-                        .HasMaxLength(600)
-                        .HasColumnType("character varying(600)");
-
-                    b.Property<string>("QuickGreeting")
-                        .HasMaxLength(600)
-                        .HasColumnType("character varying(600)");
-
                     b.Property<bool>("RememberPastChats")
                         .HasColumnType("boolean");
 
@@ -553,6 +541,61 @@ namespace Pixela.Infrastructure.Persistence.Migrations
                     b.ToTable("chat_usage", (string)null);
                 });
 
+            modelBuilder.Entity("Pixela.Domain.Chat.ContactTag", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("contact_tags", (string)null);
+                });
+
+            modelBuilder.Entity("Pixela.Domain.Chat.ContactTagLink", b =>
+                {
+                    b.Property<Guid>("TagId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContactId")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("TagId", "ChannelId", "ContactId");
+
+                    b.HasIndex("ChannelId", "ContactId");
+
+                    b.ToTable("contact_tag_links", (string)null);
+                });
+
             modelBuilder.Entity("Pixela.Domain.Chat.Conversation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -824,6 +867,41 @@ namespace Pixela.Infrastructure.Persistence.Migrations
                     b.HasIndex("BotId", "CreatedAt");
 
                     b.ToTable("leads", (string)null);
+                });
+
+            modelBuilder.Entity("Pixela.Domain.Chat.QuickReply", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("EndsConversation")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("character varying(600)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BotId", "Position");
+
+                    b.ToTable("quick_replies", (string)null);
                 });
 
             modelBuilder.Entity("Pixela.Domain.Clients.Asset", b =>
@@ -1242,6 +1320,39 @@ namespace Pixela.Infrastructure.Persistence.Migrations
                     b.HasOne("Pixela.Domain.Chat.Bot", null)
                         .WithOne()
                         .HasForeignKey("Pixela.Domain.Chat.BotSecrets", "BotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pixela.Domain.Chat.ContactTag", b =>
+                {
+                    b.HasOne("Pixela.Domain.Clients.Client", null)
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pixela.Domain.Chat.ContactTagLink", b =>
+                {
+                    b.HasOne("Pixela.Domain.Chat.Channel", null)
+                        .WithMany()
+                        .HasForeignKey("ChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Pixela.Domain.Chat.ContactTag", null)
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pixela.Domain.Chat.QuickReply", b =>
+                {
+                    b.HasOne("Pixela.Domain.Chat.Bot", null)
+                        .WithMany()
+                        .HasForeignKey("BotId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

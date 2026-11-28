@@ -78,6 +78,7 @@ public static class DependencyInjection
         services.AddScoped<DataConnectionService>();
         services.AddScoped<ConversationService>();
         services.AddScoped<QuickReplyService>();
+        services.AddScoped<ContactTagService>();
         services.AddScoped<ChannelService>();
         services.AddScoped<ChatService>();
         services.AddScoped<MetaInboxService>();

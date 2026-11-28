@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { get, post } from '@/lib/api'
-import type { ConversationSummary, TranscriptAttachment, TranscriptMessage } from '@/lib/types'
+import { ContactTagsMenu, TagChip } from '@/components/contact-tags'
+import type { ConversationSummary, QuickReply, TranscriptAttachment, TranscriptMessage } from '@/lib/types'
 
 export const CHANNEL: Record<string, { label: string; icon: typeof GlobeIcon; tone: string }> = {
   whatsapp: { label: 'WhatsApp', icon: MessageCircleIcon, tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
@@ -53,9 +54,15 @@ export function ConversationPane({
   }
   const takeOver = useMutation({ mutationFn: () => post(`${base}/takeover`), onSuccess: refresh, onError: notifyError })
   const release = useMutation({ mutationFn: () => post(`${base}/release`), onSuccess: refresh, onError: notifyError })
-  // Respuestas rápidas del chatbot: el servidor arma el texto con tu nombre y el del establecimiento.
+  // Botones de respuesta rápida del chatbot: el servidor arma el texto con tu nombre y el del establecimiento.
+  const quickReplies = useQuery({
+    queryKey: ['bot-quick-replies', botId],
+    queryFn: () => get<{ quick_replies: { items: QuickReply[] } }>(`/panel/bots/${botId}/quick-replies`),
+    enabled: !!conversation.can_reply,
+    staleTime: 60_000,
+  })
   const quick = useMutation({
-    mutationFn: (kind: 'greeting' | 'farewell' | 'closing') => post(`${base}/quick-reply`, { kind }),
+    mutationFn: (id: string) => post(`${base}/quick-reply`, { id }),
     onSuccess: refresh,
     onError: notifyError,
   })
@@ -102,8 +109,16 @@ export function ConversationPane({
             {conversation.bot_name ? ` · ${conversation.bot_name}` : ''} · {conversation.messages} mensajes
             {(conversation.sessions ?? 1) > 1 ? ` · ${conversation.sessions} conversaciones` : ''}
           </p>
+          {!!conversation.tags?.length && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {conversation.tags.map((t) => (
+                <TagChip key={t.id} tag={t} />
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {conversation.tags && <ContactTagsMenu botId={botId} conversation={conversation} onChanged={refresh} />}
           {conversation.needs_attention && <Badge variant="destructive">{conversation.human_active ? 'Esperando tu respuesta' : 'Necesita atención'}</Badge>}
           {conversation.human_active ? (
             <Button variant="outline" size="sm" onClick={() => release.mutate()} disabled={release.isPending}>
@@ -145,11 +160,23 @@ export function ConversationPane({
         <p className="text-xs text-muted-foreground">
           {conversation.human_active ? 'Atiende una persona: el chatbot no responde en esta conversación.' : 'Responde el chatbot. Si escribes, él se detiene y sigues tú.'}
         </p>
-        {conversation.can_reply && (
+        {conversation.can_reply && !!quickReplies.data?.quick_replies.items.length && (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Respuestas rápidas">
-            <Button type="button" variant="outline" size="sm" disabled={quick.isPending} onClick={() => quick.mutate('greeting')}>Saludo</Button>
-            <Button type="button" variant="outline" size="sm" disabled={quick.isPending} onClick={() => quick.mutate('farewell')}>Despedida</Button>
-            <Button type="button" variant="outline" size="sm" disabled={quick.isPending} onClick={() => quick.mutate('closing')} title="Envía el cierre y devuelve la conversación al chatbot">Finalizar</Button>
+            {quickReplies.data.quick_replies.items.map((q) => (
+              <Button
+                key={q.id}
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={quick.isPending}
+                onClick={() => quick.mutate(q.id)}
+                title={q.ends_conversation ? `${q.text}
+
+Al enviarlo, la conversación vuelve al chatbot.` : q.text}
+              >
+                {q.label}
+              </Button>
+            ))}
           </div>
         )}
         {conversation.can_reply ? (

@@ -184,6 +184,24 @@ export interface ConversationSummary {
    * responde); `messages` y `started_at` abarcan todo el historial del contacto.
    */
   sessions?: number
+  /** Etiquetas del contacto (solo en los canales; en el chat web, null). */
+  tags?: ContactTag[] | null
+}
+
+/** Etiqueta del catálogo de un cliente. */
+export interface ContactTag {
+  id: string
+  name: string
+  color: string
+}
+
+/** Botón de respuesta rápida de un chatbot. */
+export interface QuickReply {
+  id: string
+  label: string
+  text: string
+  /** Al enviarlo, la conversación vuelve al chatbot. */
+  ends_conversation: boolean
 }
 
 /** Canal de Meta conectado a un chatbot. El token nunca llega al panel. */
