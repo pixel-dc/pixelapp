@@ -92,7 +92,6 @@ export function BotTable({ bots, assetLabel }: { bots: Bot[]; assetLabel?: (b: B
                     <Link to={`/chatbots/${b.id}`} className="font-medium underline-offset-4 hover:underline">
                       {b.name}
                     </Link>
-                    <div className="truncate text-xs text-muted-foreground">{b.public_key}</div>
                     {!b.is_active && <Badge variant="outline">Desactivado</Badge>}
                   </div>
                 </div>

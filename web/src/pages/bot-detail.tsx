@@ -39,7 +39,7 @@ export default function BotDetailPage() {
         bot.isError ? <p className="text-sm text-muted-foreground">No se encontró este chatbot.</p> : <Skeleton className="h-64 w-full" />
       ) : (
         <>
-          <PageHeader title={bot.data.bot.name} description={bot.data.bot.public_key} />
+          <PageHeader title={bot.data.bot.name} />
           <Tabs defaultValue={isClientAccount ? 'knowledge' : 'config'}>
             <TabsList className="h-auto! max-w-full flex-wrap justify-start">
               {!isClientAccount && <TabsTrigger value="config">Configuración</TabsTrigger>}

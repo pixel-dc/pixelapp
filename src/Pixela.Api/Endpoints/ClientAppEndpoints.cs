@@ -18,6 +18,17 @@ public static class ClientAppEndpoints
     private const string DefaultColor = "#1e1e2f";
     private const string DefaultIconFile = "pixela-app-icon.png";
 
+    /// <summary>Versión del icono de PixelApp: cambia cuando cambia el robot, para que los teléfonos lo vuelvan a pedir.</summary>
+    public const string DefaultIconVersion = "agency-2";
+
+    /// <summary>Tamaños que se sirven: el de la app (Android, notificaciones y vista previa), el de iPhone y el favicon.</summary>
+    private static readonly (string Path, int Size, string Fallback)[] IconRoutes =
+    [
+        ("/app-icon.png", 512, DefaultIconFile),
+        ("/apple-touch-icon.png", 180, "pixela-touch-icon.png"),
+        ("/favicon.png", 64, "pixela-favicon.png"),
+    ];
+
     /// <summary>Reconoce el cliente del subdominio. Un subdominio que no es de un cliente activo no sirve nada (salvo el chat público y los webhooks).</summary>
     public static void UseClientHost(this WebApplication app)
     {
@@ -60,9 +71,7 @@ public static class ClientAppEndpoints
         {
             var site = host.Current;
             var name = site?.Name ?? DefaultName;
-            var version = site?.IconVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "agency-2";
-            // Sin icono propio va el de la agencia (el robot, 512 px). Android pide que el tamaño declarado sea el real.
-            var size = site?.IconSize is { } own ? $"{own}x{own}" : "512x512";
+            var version = site?.IconVersion ?? DefaultIconVersion;
             var manifest = new
             {
                 id = "/",
@@ -74,32 +83,21 @@ public static class ClientAppEndpoints
                 background_color = DefaultColor,
                 theme_color = site?.PrimaryColor ?? DefaultColor,
                 lang = "es",
-                icons = new[] { new { src = $"/app-icon.png?v={version}", sizes = size, type = "image/png", purpose = "any" } },
+                icons = new[] { new { src = $"/app-icon.png?v={version}", sizes = "512x512", type = "image/png", purpose = "any" } },
             };
             http.Response.Headers.CacheControl = "no-cache";
             return Results.Text(JsonSerializer.Serialize(manifest), "application/manifest+json; charset=utf-8");
         });
 
-        // El icono de la app: el del cliente en su acceso; si no tiene, el de la agencia. iPhone pide /apple-touch-icon.png por su cuenta.
-        async Task<IResult> IconAsync(HttpContext http, ClientHost host, ClientAppService apps, string fallback, CancellationToken ct)
+        // El icono de la app en cada tamaño: el del cliente (o el de su chatbot) en su acceso; si no hay, el de PixelApp. Son rutas y no
+        // archivos para que el mismo nombre sirva el icono de cada cliente: iPhone pide /apple-touch-icon.png y el navegador /favicon.png.
+        foreach (var (path, size, fallback) in IconRoutes)
         {
-            if (host.Current is { } site && await apps.GetIconAsync(site.Id, ct) is { } icon)
-            {
-                return PanelEndpoints.ServeImage(http, icon.Image, "public, max-age=3600");
-            }
-
-            var file = root is null ? null : Path.Combine(root, fallback);
-            if (file is null || !File.Exists(file))
-            {
-                return Results.NotFound();
-            }
-
-            http.Response.Headers.CacheControl = "public, max-age=3600";
-            return Results.File(file, "image/png");
+            app.MapGet(path, async (HttpContext http, ClientHost host, ClientAppService apps, CancellationToken ct) =>
+                host.Current is { } site && await apps.GetAppIconAsync(site.Id, size, ct) is { } icon
+                    ? Png(http, icon.Png)
+                    : DefaultIcon(http, root, fallback));
         }
-
-        app.MapGet("/app-icon.png", (HttpContext http, ClientHost host, ClientAppService apps, CancellationToken ct) => IconAsync(http, host, apps, DefaultIconFile, ct));
-        app.MapGet("/apple-touch-icon.png", (HttpContext http, ClientHost host, ClientAppService apps, CancellationToken ct) => IconAsync(http, host, apps, "apple-touch-icon.png", ct));
 
         // Marca del acceso: el panel la pide antes de iniciar sesión (nombre e icono en la entrada) y para saber si está en el acceso de un cliente.
         app.MapGet("/panel/branding", (ClientHost host, ClientHostResolver hosts) =>
@@ -111,7 +109,7 @@ public static class ClientAppEndpoints
                 client_id = site?.Id,
                 slug = site?.Slug,
                 color = site?.PrimaryColor,
-                icon_url = $"/app-icon.png?v={site?.IconVersion ?? 0}",
+                icon_url = $"/app-icon.png?v={site?.IconVersion ?? DefaultIconVersion}",
                 app_domain = hosts.Domain,
             });
         });
@@ -133,8 +131,29 @@ public static class ClientAppEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(ImageUpload.MaxBytes + (64 * 1024)));
         icons.MapGet("/", async (Guid id, HttpContext http, ClientAppService s, CancellationToken ct) =>
             await s.GetIconAsync(id, ct) is { } icon ? PanelEndpoints.ServeImage(http, icon.Image) : Results.NotFound());
+        // El que verá la app del cliente ahora mismo (el propio, el de su chatbot o el de PixelApp), para mostrarlo en su ficha.
+        icons.MapGet("/preview", async (Guid id, HttpContext http, ClientAppService s, CancellationToken ct) =>
+            await s.GetAppIconAsync(id, 256, ct) is { } icon ? Png(http, icon.Png, "private, no-cache") : DefaultIcon(http, root, DefaultIconFile, "private, no-cache"));
         icons.MapDelete("/", async (Guid id, ClientAppService s, CancellationToken ct) =>
             PanelEndpoints.ToResult(await s.RemoveIconAsync(id, ct), _ => new { ok = true }));
+    }
+
+    private static IResult Png(HttpContext http, byte[] png, string cache = "public, max-age=3600")
+    {
+        http.Response.Headers.CacheControl = cache;
+        return Results.File(png, "image/png");
+    }
+
+    private static IResult DefaultIcon(HttpContext http, string? root, string file, string cache = "public, max-age=3600")
+    {
+        var path = root is null ? null : Path.Combine(root, file);
+        if (path is null || !File.Exists(path))
+        {
+            return Results.NotFound();
+        }
+
+        http.Response.Headers.CacheControl = cache;
+        return Results.File(path, "image/png");
     }
 }
 

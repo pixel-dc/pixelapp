@@ -49,29 +49,45 @@ public static class WebPanel
 
             context.Response.ContentType = "text/html; charset=utf-8";
             context.Response.Headers.CacheControl = "no-cache";
-            if (context.RequestServices.GetRequiredService<ClientHost>().Current is { } site)
-            {
-                // En el acceso de un cliente, la app se instala con su nombre (iPhone lo toma del título y de apple-mobile-web-app-title).
-                html ??= await File.ReadAllTextAsync(index.PhysicalPath!, context.RequestAborted);
-                await context.Response.WriteAsync(Brand(html, site.Name), context.RequestAborted);
-                return;
-            }
-
-            await context.Response.SendFileAsync(index);
+            // Cada acceso lleva su nombre (iPhone lo toma del título y de apple-mobile-web-app-title) y la dirección completa de su icono,
+            // que es lo que muestran WhatsApp y las demás apps al compartir el enlace.
+            var site = context.RequestServices.GetRequiredService<ClientHost>().Current;
+            html ??= await File.ReadAllTextAsync(index.PhysicalPath!, context.RequestAborted);
+            await context.Response.WriteAsync(Brand(html, site?.Name, Origin(context.Request), site?.IconVersion ?? ClientAppEndpoints.DefaultIconVersion), context.RequestAborted);
         });
     }
 
-    /// <summary>El index.html con el nombre del cliente como título de la página y de la app instalada.</summary>
-    public static string Brand(string html, string name)
+    /// <summary>
+    /// Dirección pública del acceso. Detrás del proxy la petición llega por http, pero afuera siempre es https; solo en el propio equipo
+    /// (desarrollo) se respeta el esquema real.
+    /// </summary>
+    public static string Origin(HttpRequest request)
     {
-        var safe = WebUtility.HtmlEncode(name);
-        var start = html.IndexOf("<title>", StringComparison.Ordinal);
-        var end = html.IndexOf("</title>", StringComparison.Ordinal);
-        if (start >= 0 && end > start)
+        var host = request.Host.Host;
+        var local = host is "localhost" or "127.0.0.1" or "::1" || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+        return $"{(local ? request.Scheme : "https")}://{request.Host.Value}";
+    }
+
+    /// <summary>
+    /// El index.html del acceso: con el nombre del cliente (null = el panel general) como título de la página, de la app instalada y de la
+    /// vista previa, y la dirección completa del icono para la vista previa (las apps que la muestran no aceptan rutas relativas).
+    /// </summary>
+    public static string Brand(string html, string? name, string origin, string iconVersion)
+    {
+        if (name is not null)
         {
-            html = html[..(start + 7)] + safe + html[end..];
+            var safe = WebUtility.HtmlEncode(name);
+            var start = html.IndexOf("<title>", StringComparison.Ordinal);
+            var end = html.IndexOf("</title>", StringComparison.Ordinal);
+            if (start >= 0 && end > start)
+            {
+                html = html[..(start + 7)] + safe + html[end..];
+            }
+
+            html = html.Replace("content=\"PixelApp\"", $"content=\"{safe}\"", StringComparison.Ordinal);
         }
 
-        return html.Replace("content=\"PixelApp\"", $"content=\"{safe}\"", StringComparison.Ordinal);
+        var image = WebUtility.HtmlEncode($"{origin}/app-icon.png?v={Uri.EscapeDataString(iconVersion)}");
+        return html.Replace("content=\"/app-icon.png\"", $"content=\"{image}\"", StringComparison.Ordinal);
     }
 }

@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<ClientHost>();
         services.AddScoped<ClientHostResolver>();
         services.AddScoped<ClientAppService>();
+        services.AddSingleton<IIconRenderer, Imaging.SkiaIconRenderer>();
 
         // Notificaciones: suscripciones de cada dispositivo y una cola que envía los avisos aparte del chat.
         services.AddSingleton<IWebPush, WebPushClient>();

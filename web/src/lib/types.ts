@@ -73,7 +73,7 @@ export interface Client {
   assets: number
   bots: number
   conversations_this_month: number
-  /** Versión del icono de su app instalable; null = usa el de la agencia. */
+  /** Versión del icono propio de su app instalable; null = usa el de su chatbot o, si no hay, el de PixelApp. */
   app_icon_version?: number | null
 }
 

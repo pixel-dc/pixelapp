@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CopyIcon, ImageIcon, Trash2Icon } from 'lucide-react'
+import { CopyIcon, Trash2Icon } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { notifyError } from '@/components/common'
@@ -41,7 +41,7 @@ export function ClientAppPanel({ client }: { client: Client }) {
     mutationFn: () => del(`/panel/clients/${client.id}/app-icon`),
     onSuccess: () => {
       refresh()
-      toast.success('Icono quitado: su app usa el de la agencia.')
+      toast.success('Icono quitado: su app usa el de su chatbot o el de PixelApp.')
     },
     onError: notifyError,
   })
@@ -95,17 +95,19 @@ export function ClientAppPanel({ client }: { client: Client }) {
         <CardHeader>
           <CardTitle>Icono de la app</CardTitle>
           <CardDescription>
-            Lo que se ve en la pantalla de inicio del teléfono y en las notificaciones. Sube el logo del cliente: se centra sobre el fondo elegido y se
-            guarda en PNG cuadrado. Si ya instalaron la app, el icono nuevo se ve al volver a instalarla.
+            Lo que se ve en la pantalla de inicio del teléfono, en las notificaciones, en la pestaña del navegador y al compartir el enlace por
+            WhatsApp. Sube el logo del cliente: se centra sobre el fondo elegido y se guarda en PNG cuadrado. Si ya instalaron la app, el icono
+            nuevo se ve al volver a instalarla.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-4">
           <span className="grid size-24 shrink-0 place-items-center overflow-hidden rounded-2xl border bg-muted shadow-sm">
-            {version ? (
-              <img src={`/panel/clients/${client.id}/app-icon?v=${version}`} alt={`Icono de la app de ${client.name}`} className="size-full object-cover" />
-            ) : (
-              <ImageIcon className="size-8 text-muted-foreground" aria-label="Sin icono propio" />
-            )}
+            {/* El que usa su app ahora: el propio, el de su chatbot o el de PixelApp. */}
+            <img
+              src={`/panel/clients/${client.id}/app-icon/preview?v=${version ?? 'auto'}`}
+              alt={`Icono de la app de ${client.name}`}
+              className="size-full object-cover"
+            />
           </span>
           <div className="space-y-3">
             <div className="flex items-center gap-2">
@@ -130,7 +132,11 @@ export function ClientAppPanel({ client }: { client: Client }) {
                 </Button>
               )}
             </div>
-            {!version && <p className="text-xs text-muted-foreground">Sin icono propio su app usa el de la agencia.</p>}
+            {!version && (
+              <p className="max-w-xs text-xs text-muted-foreground">
+                Sin icono propio, su app usa el de su chatbot; si el chatbot tampoco tiene, el de PixelApp.
+              </p>
+            )}
           </div>
           <input
             ref={fileInput}

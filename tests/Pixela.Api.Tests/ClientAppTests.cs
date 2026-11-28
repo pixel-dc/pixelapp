@@ -8,6 +8,7 @@ using Pixela.Application.Chat;
 using Pixela.Application.Clients;
 using Pixela.Domain.Clients;
 using Pixela.Domain.Users;
+using SkiaSharp;
 
 namespace Pixela.Api.Tests;
 
@@ -127,27 +128,73 @@ public sealed class ClientAppTests(ApiFixture api)
 
         var manifest = await JsonAsync(await site.GetAsync(new Uri("/manifest.webmanifest", UriKind.Relative)));
         Assert.StartsWith("Don Porko", manifest.GetProperty("name").GetString(), StringComparison.Ordinal);
-        Assert.Equal("512x512", manifest.GetProperty("icons")[0].GetProperty("sizes").GetString()); // aún sin icono propio: el de la agencia
+        Assert.Equal("512x512", manifest.GetProperty("icons")[0].GetProperty("sizes").GetString());
+        Assert.EndsWith("?v=agency-2", manifest.GetProperty("icons")[0].GetProperty("src").GetString(), StringComparison.Ordinal); // aún sin icono: el de PixelApp
 
         // La agencia sube el icono: debe ser PNG cuadrado.
         using var agency = await api.LoginAsync(w.Agency);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await UploadIconAsync(agency, w.ClientA, Png(512, 300))).StatusCode);
-        var png = Png(512, 512);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await UploadIconAsync(agency, w.ClientA, Image(512, 300, SKEncodedImageFormat.Png))).StatusCode);
+        var png = Image(512, 512, SKEncodedImageFormat.Png);
         Assert.Equal(HttpStatusCode.OK, (await UploadIconAsync(agency, w.ClientA, png)).StatusCode);
 
         // Un administrador del cliente no cambia el icono de su app.
         using var admin = await api.LoginAsync(w.AdminA);
         Assert.Equal(HttpStatusCode.Forbidden, (await UploadIconAsync(admin, w.ClientA, png)).StatusCode);
 
+        api.Services.GetRequiredService<ClientHostResolver>().Forget(w.SlugA);
         manifest = await JsonAsync(await site.GetAsync(new Uri("/manifest.webmanifest", UriKind.Relative)));
-        Assert.Equal("512x512", manifest.GetProperty("icons")[0].GetProperty("sizes").GetString());
+        Assert.Contains("?v=c", manifest.GetProperty("icons")[0].GetProperty("src").GetString(), StringComparison.Ordinal);
         Assert.Equal(png, await site.GetByteArrayAsync(new Uri("/app-icon.png", UriKind.Relative)));
-        Assert.Equal(png, await site.GetByteArrayAsync(new Uri("/apple-touch-icon.png", UriKind.Relative)));
+        // El mismo icono en el tamaño de iPhone y en el del favicon.
+        Assert.Equal((180, 180), ClientAppService.PngSize(await site.GetByteArrayAsync(new Uri("/apple-touch-icon.png", UriKind.Relative))));
+        Assert.Equal((64, 64), ClientAppService.PngSize(await site.GetByteArrayAsync(new Uri("/favicon.png", UriKind.Relative))));
+    }
 
-        // El otro cliente sigue con el de la agencia.
-        using var other = api.CreateClientFor(w.SlugB);
-        manifest = await JsonAsync(await other.GetAsync(new Uri("/manifest.webmanifest", UriKind.Relative)));
-        Assert.Equal("512x512", manifest.GetProperty("icons")[0].GetProperty("sizes").GetString());
+    [Fact]
+    public async Task Sin_icono_propio_la_app_usa_el_de_su_chatbot()
+    {
+        var w = await SeedAsync();
+        using var agency = await api.LoginAsync(w.Agency);
+        using var site = api.CreateClientFor(w.SlugB);
+
+        // Sin icono propio ni del chatbot: el de PixelApp.
+        var manifest = await JsonAsync(await site.GetAsync(new Uri("/manifest.webmanifest", UriKind.Relative)));
+        Assert.EndsWith("?v=agency-2", manifest.GetProperty("icons")[0].GetProperty("src").GetString(), StringComparison.Ordinal);
+
+        // El chatbot tiene icono (WebP, como los guarda el panel): la app lo usa, convertido a PNG en cada tamaño.
+        var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(Image(256, 256, SKEncodedImageFormat.Webp));
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/webp");
+        form.Add(file, "file", "icono.webp");
+        Assert.Equal(HttpStatusCode.OK, (await agency.PutAsync(new Uri($"/panel/bots/{w.BotB}/icon", UriKind.Relative), form)).StatusCode);
+        api.Services.GetRequiredService<ClientHostResolver>().Forget(w.SlugB);
+
+        manifest = await JsonAsync(await site.GetAsync(new Uri("/manifest.webmanifest", UriKind.Relative)));
+        Assert.Contains("?v=b", manifest.GetProperty("icons")[0].GetProperty("src").GetString(), StringComparison.Ordinal);
+        Assert.Equal((512, 512), ClientAppService.PngSize(await site.GetByteArrayAsync(new Uri("/app-icon.png", UriKind.Relative))));
+        Assert.Equal((180, 180), ClientAppService.PngSize(await site.GetByteArrayAsync(new Uri("/apple-touch-icon.png", UriKind.Relative))));
+        Assert.Equal((256, 256), ClientAppService.PngSize(await agency.GetByteArrayAsync(new Uri($"/panel/clients/{w.ClientB}/app-icon/preview", UriKind.Relative))));
+
+        // El icono propio del cliente manda sobre el del chatbot.
+        var own = Image(512, 512, SKEncodedImageFormat.Png);
+        Assert.Equal(HttpStatusCode.OK, (await UploadIconAsync(agency, w.ClientB, own)).StatusCode);
+        api.Services.GetRequiredService<ClientHostResolver>().Forget(w.SlugB);
+        Assert.Equal(own, await site.GetByteArrayAsync(new Uri("/app-icon.png", UriKind.Relative)));
+    }
+
+    [Fact]
+    public void La_pagina_lleva_la_vista_previa_del_acceso()
+    {
+        const string html = """<meta name="apple-mobile-web-app-title" content="PixelApp" /><meta property="og:title" content="PixelApp" /><meta property="og:image" content="/app-icon.png" /><title>PixelApp · Pixel DC</title>""";
+
+        var site = Pixela.Api.Endpoints.WebPanel.Brand(html, "Don Porko & Co", "https://don-porko.apps.test", "c123");
+        Assert.Contains("<title>Don Porko &amp; Co</title>", site, StringComparison.Ordinal);
+        Assert.Contains("""property="og:title" content="Don Porko &amp; Co" """.TrimEnd(), site, StringComparison.Ordinal);
+        Assert.Contains("""content="https://don-porko.apps.test/app-icon.png?v=c123" """.TrimEnd(), site, StringComparison.Ordinal);
+
+        var main = Pixela.Api.Endpoints.WebPanel.Brand(html, null, "https://apps.test", "agency-2");
+        Assert.Contains("<title>PixelApp · Pixel DC</title>", main, StringComparison.Ordinal);
+        Assert.Contains("""content="https://apps.test/app-icon.png?v=agency-2" """.TrimEnd(), main, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -252,15 +299,16 @@ public sealed class ClientAppTests(ApiFixture api)
         return http.PutAsync(new Uri($"/panel/clients/{clientId}/app-icon", UriKind.Relative), form);
     }
 
-    /// <summary>Cabecera de un PNG con las medidas dadas (el servidor solo lee la firma y el IHDR).</summary>
-    private static byte[] Png(int width, int height)
+    /// <summary>Una imagen de verdad con las medidas dadas (el servidor la convierte a otros tamaños).</summary>
+    private static byte[] Image(int width, int height, SKEncodedImageFormat format)
     {
-        var bytes = new byte[64];
-        byte[] header = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R'];
-        header.CopyTo(bytes, 0);
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(16), width);
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(20), height);
-        RandomNumberGenerator.Fill(bytes.AsSpan(24));
-        return bytes;
+        using var bitmap = new SKBitmap(width, height);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(new SKColor((byte)RandomNumberGenerator.GetInt32(256), 120, 200));
+        }
+
+        using var data = bitmap.Encode(format, 90);
+        return data.ToArray();
     }
 }

@@ -123,7 +123,7 @@ public sealed class FacilCorreoImporter(AppDbContext db, ISecretProtector target
             MonthlyConversationCap = billing.Cap,
             CreatedAt = t.CreatedAt,
         });
-        var asset = new Asset { Id = Guid.CreateVersion7(), ClientId = clientId, Name = t.Name, Description = "Migrado de FacilCorreo", CreatedAt = now };
+        var asset = new Asset { Id = Guid.CreateVersion7(), ClientId = clientId, Name = t.Name, CreatedAt = now };
         db.Assets.Add(asset);
         report.Add("clientes");
         report.Add("assets");

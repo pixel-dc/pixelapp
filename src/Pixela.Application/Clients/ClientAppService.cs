@@ -1,12 +1,19 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Pixela.Application.Abstractions;
 using Pixela.Application.Common;
 using Pixela.Domain.Clients;
 
 namespace Pixela.Application.Clients;
 
-/// <summary>El icono de la app instalable de cada cliente: PNG cuadrado de 192 a 1024 píxeles, como lo piden iPhone y Android.</summary>
-public sealed class ClientAppService(IAppDbContext db, ClientHostResolver hosts, TimeProvider clock)
+/// <summary>Icono listo para servir: PNG cuadrado del tamaño pedido, con la versión que identifica de dónde salió.</summary>
+public sealed record AppIcon(byte[] Png, string Version);
+
+/// <summary>
+/// El icono de la app instalable de cada cliente. El que sube la agencia (PNG cuadrado de 192 a 1024 píxeles) manda; si no hay, se usa el
+/// del chatbot del cliente; si tampoco, el de PixelApp. También es el favicon y la imagen de la vista previa al compartir el enlace.
+/// </summary>
+public sealed class ClientAppService(IAppDbContext db, ClientHostResolver hosts, TimeProvider clock, IIconRenderer renderer, IMemoryCache cache)
 {
     public const int MinSize = 192;
     public const int MaxSize = 1024;
@@ -78,6 +85,55 @@ public sealed class ClientAppService(IAppDbContext db, ClientHostResolver hosts,
     {
         var icon = await db.ClientAppIcons.AsNoTracking().Where(i => i.ClientId == clientId).FirstOrDefaultAsync(ct);
         return icon is null ? null : (new StoredImage("image/png", icon.Content, icon.UpdatedAt), icon.Size);
+    }
+
+    /// <summary>
+    /// El icono de la app del cliente en PNG de <paramref name="size"/> píxeles: el propio o, si no tiene, el de su chatbot (el primero que
+    /// tenga icono). Null = no hay ninguno (va el de PixelApp). Se prepara una vez por versión y tamaño y se guarda en memoria.
+    /// </summary>
+    public async Task<AppIcon?> GetAppIconAsync(Guid clientId, int size, CancellationToken ct)
+    {
+        var own = await db.ClientAppIcons.IgnoreQueryFilters().AsNoTracking().Where(i => i.ClientId == clientId)
+            .Select(i => new { i.Content, i.Size, i.UpdatedAt }).FirstOrDefaultAsync(ct);
+        byte[] source;
+        string version;
+        if (own is not null)
+        {
+            version = ClientHostResolver.IconVersionOf(own.UpdatedAt, null)!;
+            if (own.Size == size)
+            {
+                return new AppIcon(own.Content, version);
+            }
+
+            source = own.Content;
+        }
+        else
+        {
+            var bot = await db.BotIcons.IgnoreQueryFilters().AsNoTracking()
+                .Where(i => i.ClientId == clientId && db.Bots.IgnoreQueryFilters().Any(b => b.Id == i.BotId && b.IconUpdatedAt != null))
+                .OrderBy(i => i.BotId).Select(i => new { i.Content, i.UpdatedAt }).FirstOrDefaultAsync(ct);
+            if (bot is null)
+            {
+                return null;
+            }
+
+            source = bot.Content;
+            version = ClientHostResolver.IconVersionOf(null, bot.UpdatedAt)!;
+        }
+
+        var key = $"app-icon:{clientId}:{version}:{size}";
+        if (!cache.TryGetValue(key, out byte[]? png))
+        {
+            png = renderer.SquarePng(source, size);
+            if (png is null)
+            {
+                return null;
+            }
+
+            cache.Set(key, png, new MemoryCacheEntryOptions { SlidingExpiration = TimeSpan.FromHours(6), Size = png.Length });
+        }
+
+        return new AppIcon(png!, version);
     }
 
     /// <summary>Ancho y alto de un PNG según su cabecera (IHDR); null si no es un PNG.</summary>

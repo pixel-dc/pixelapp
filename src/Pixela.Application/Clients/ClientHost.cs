@@ -23,9 +23,10 @@ public sealed class ClientAppsOptions
 }
 
 /// <summary>El cliente dueño del subdominio por el que entra la petición.</summary>
-/// <param name="IconVersion">Versión del icono propio de su app; null = usa el de la agencia.</param>
-/// <param name="IconSize">Lado en píxeles de ese icono.</param>
-public sealed record HostClient(Guid Id, string Name, string Slug, string? PrimaryColor, long? IconVersion, bool Active, int? IconSize = null);
+/// <param name="IconVersion">
+/// Versión del icono de su app (sirve para la caché): el propio del cliente («c…»), si no el de su chatbot («b…»); null = el de PixelApp.
+/// </param>
+public sealed record HostClient(Guid Id, string Name, string Slug, string? PrimaryColor, string? IconVersion, bool Active);
 
 public enum HostKind
 {
@@ -80,13 +81,21 @@ public sealed class ClientHostResolver(IAppDbContext db, IMemoryCache cache, IOp
 
         var found = await db.Clients.IgnoreQueryFilters().AsNoTracking()
             .Where(c => c.Slug == slug)
-            .Select(c => new HostClient(
-                c.Id, c.Name, c.Slug, c.PrimaryColor, c.AppIconUpdatedAt == null ? null : c.AppIconUpdatedAt.Value.UtcTicks, c.Status == Pixela.Domain.Clients.ClientStatus.Active,
-                db.ClientAppIcons.Where(i => i.ClientId == c.Id).Select(i => (int?)i.Size).FirstOrDefault()))
-            .FirstOrDefaultAsync(ct);
+            .Select(c => new
+            {
+                c.Id, c.Name, c.Slug, c.PrimaryColor, c.Status, c.AppIconUpdatedAt,
+                BotIconAt = db.Bots.IgnoreQueryFilters().Where(b => b.ClientId == c.Id && b.IconUpdatedAt != null).OrderBy(b => b.Id).Select(b => b.IconUpdatedAt).FirstOrDefault(),
+            })
+            .FirstOrDefaultAsync(ct) is { } c
+            ? new HostClient(c.Id, c.Name, c.Slug, c.PrimaryColor, IconVersionOf(c.AppIconUpdatedAt, c.BotIconAt), c.Status == Pixela.Domain.Clients.ClientStatus.Active)
+            : null;
         cache.Set(CacheKey(slug), found, CacheFor);
         return found;
     }
+
+    /// <summary>Versión del icono que usa la app de un cliente: el propio manda sobre el del chatbot.</summary>
+    public static string? IconVersionOf(DateTimeOffset? ownIconAt, DateTimeOffset? botIconAt) =>
+        ownIconAt is { } own ? $"c{own.UtcTicks}" : botIconAt is { } bot ? $"b{bot.UtcTicks}" : null;
 
     /// <summary>Olvida lo guardado de un cliente (tras cambiar su icono), para que el siguiente pedido lea lo nuevo.</summary>
     public void Forget(string slug) => cache.Remove(CacheKey(slug));
